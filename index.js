@@ -178,6 +178,8 @@ let state = {
     latestPostByGroup: {},
     history: {},
     repliedIds: [],
+    aqidaInviteSent: false,
+    aqidaInvitePending: false,
     aqidaPaused: true, // ما يبدا دور عقيدة حتى تشغله حنين بنفسها
     lastAzkarSabahDate: ''
 };
@@ -324,10 +326,16 @@ async function broadcastDailyPost(sock, promptType, label) {
 
 // رسائل «عقيدة» ليماها في الصباح والمساء
 async function sendToMama(sock, messages) {
-    if (!aqida.MAMA_JID || state.aqidaPaused || !state.privateReplyEnabled) return;
+    if (!aqida.MAMA_JID || !state.privateReplyEnabled) return;
+    const invite = state.aqidaPaused && !state.aqidaInviteSent && messages === aqida.LUNCH;
+    if (state.aqidaPaused && !invite) return;
     try {
-        const text = aqida.pick(messages);
+        const text = invite ? aqida.INVITE : aqida.pick(messages);
         await sock.sendMessage(aqida.MAMA_JID, { text });
+        if (invite) {
+            state.aqidaInviteSent = true;
+            state.aqidaInvitePending = true;
+        }
         addToHistory(aqida.MAMA_JID, 'ريحانة', text);
     } catch (err) {
         console.error('❌ تعذر إرسال تذكير عقيدة:', err.message);
@@ -539,8 +547,13 @@ async function startRayhana() {
                 const historyId = isMama ? aqida.MAMA_JID : chatId;
 
                 // تقدر حنين توقف دور عقيدة أو ترجعه من محادثتها
-                if (isMama && (text === '.حبسي' || text === '.كملي')) {
+                // «إيه» تُحسب موافقة فقط في أول جواب بعد رسالة الدعوة
+                const accepted = isMama && state.aqidaInvitePending && aqida.isYes(text);
+                if (isMama) state.aqidaInvitePending = false;
+
+                if (isMama && (accepted || text === '.حبسي' || text === '.كملي')) {
                     state.aqidaPaused = text === '.حبسي';
+                    state.aqidaInviteSent = true;
                     saveState();
                     await sock.sendMessage(chatId, {
                         text: state.aqidaPaused
