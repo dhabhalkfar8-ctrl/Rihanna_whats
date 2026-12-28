@@ -23,6 +23,12 @@ const STATE_FILE = path.join(DATA_DIR, 'rayhana_state.json');
 const MODEL = 'openai/gpt-oss-120b';
 const MAX_HISTORY = 12;
 
+// مكتبة Baileys قد ترمي خطأ غير معالج (bad-request) عند فشل فك تشفير رسالة،
+// فنسجّله ونكمل بدل أن يتوقف البوت.
+process.on('unhandledRejection', (err) => {
+    console.error('خطأ غير معالج (تم تجاوزه):', err?.message || err);
+});
+
 const groq = new Groq({ apiKey: GROQ_API_KEY });
 
 // ==========================================================
@@ -148,7 +154,8 @@ let state = {
     activeGroups: [],
     latestPostByGroup: {},
     history: {},
-    repliedIds: []
+    repliedIds: [],
+    lastAzkarSabahDate: ''
 };
 
 function loadState() {
@@ -281,6 +288,7 @@ async function broadcastDailyPost(sock, promptType, label) {
         try {
             await sock.sendMessage(groupId, { text: fullMessage });
             state.latestPostByGroup[groupId] = generated;
+            if (promptType === 'azkar_sabah') state.lastAzkarSabahDate = getRiyadhNow().date;
             saveState();
             console.log(`✅ تم نشر (${label}) في المجموعة: ${groupId}`);
             await new Promise(res => setTimeout(res, 5000));
@@ -290,10 +298,34 @@ async function broadcastDailyPost(sock, promptType, label) {
     }
 }
 
+// إذا كان البوت متوقفاً وقت أذكار الصباح، ينشرها عند عودته قبل الظهر
+function getRiyadhNow() {
+    const now = new Date();
+    return {
+        date: now.toLocaleDateString('en-CA', { timeZone: 'Asia/Riyadh' }),
+        hour: Number(now.toLocaleTimeString('en-GB', { timeZone: 'Asia/Riyadh' }).slice(0, 2))
+    };
+}
+
+let catchUpRunning = false;
+
+async function catchUpMorningPost(sock) {
+    const { date, hour } = getRiyadhNow();
+    if (catchUpRunning || hour < 6 || hour >= 12 || state.lastAzkarSabahDate === date) return;
+
+    catchUpRunning = true;
+    try {
+        await broadcastDailyPost(sock, 'azkar_sabah', 'أذكار الصباح');
+    } finally {
+        catchUpRunning = false;
+    }
+}
+
 // ==========================================================
 // تشغيل البوت والربط بواتساب
 // ==========================================================
 let cronStarted = false;
+let currentSock = null; // الاتصال الحالي، حتى لا تنشر الجدولة عبر اتصال قديم مقطوع
 
 async function startRayhana() {
     loadState();
@@ -326,6 +358,7 @@ async function startRayhana() {
         }, 4000);
     }
 
+    currentSock = sock;
     sock.ev.on('creds.update', saveCreds);
 
     sock.ev.on('connection.update', (update) => {
@@ -339,12 +372,14 @@ async function startRayhana() {
 
             if (!cronStarted) {
                 cronStarted = true;
-                cron.schedule('0 6 * * *', () => broadcastDailyPost(sock, 'azkar_sabah', 'أذكار الصباح'), { timezone: 'Asia/Riyadh' });
-                cron.schedule('0 12 * * *', () => broadcastDailyPost(sock, 'stories_sabah', 'قصة الظهر'), { timezone: 'Asia/Riyadh' });
-                cron.schedule('0 17 * * *', () => broadcastDailyPost(sock, 'azkar_masa', 'أذكار المساء'), { timezone: 'Asia/Riyadh' });
-                cron.schedule('30 22 * * *', () => broadcastDailyPost(sock, 'stories_masa', 'قصة الليل'), { timezone: 'Asia/Riyadh' });
+                cron.schedule('0 6 * * *', () => broadcastDailyPost(currentSock, 'azkar_sabah', 'أذكار الصباح'), { timezone: 'Asia/Riyadh' });
+                cron.schedule('0 12 * * *', () => broadcastDailyPost(currentSock, 'stories_sabah', 'قصة الظهر'), { timezone: 'Asia/Riyadh' });
+                cron.schedule('0 17 * * *', () => broadcastDailyPost(currentSock, 'azkar_masa', 'أذكار المساء'), { timezone: 'Asia/Riyadh' });
+                cron.schedule('30 22 * * *', () => broadcastDailyPost(currentSock, 'stories_masa', 'قصة الليل'), { timezone: 'Asia/Riyadh' });
                 console.log('⏰ تم تفعيل جدولة المنشورات الأربعة بتوقيت مكة المكرمة.');
             }
+
+            catchUpMorningPost(sock);
         }
     });
 
