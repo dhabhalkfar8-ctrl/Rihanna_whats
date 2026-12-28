@@ -23,6 +23,12 @@ const STATE_FILE = path.join(DATA_DIR, 'rayhana_state.json');
 const MODEL = 'openai/gpt-oss-120b';
 const MAX_HISTORY = 12;
 
+// مكتبة Baileys قد ترمي خطأ غير معالج (bad-request) عند فشل فك تشفير رسالة،
+// فنسجّله ونكمل بدل أن يتوقف البوت.
+process.on('unhandledRejection', (err) => {
+    console.error('خطأ غير معالج (تم تجاوزه):', err?.message || err);
+});
+
 const groq = new Groq({ apiKey: GROQ_API_KEY });
 
 // ==========================================================
@@ -56,9 +62,13 @@ const INTRO_TEXT =
     `وأن ينفعنا بما نقرأ ونتعلم.\n\n` +
     `⏰ *برنامج النشر اليومي بتوقيت مكة المكرمة:*\n` +
     `☀️ *06:00 صباحاً:* أذكار الصباح.\n` +
+    `🤍 *09:00 صباحاً:* حكمة إيمانية.\n` +
     `📖 *12:00 ظهراً:* قصة إسلامية وعبرة.\n` +
     `🌙 *05:00 مساءً:* أذكار المساء.\n` +
-    `🌌 *10:30 ليلاً:* قصة وعبرة من التراث الجزائري والمغرب الأوسط والأندلس.\n\n` +
+    `🕊️ *09:00 ليلاً:* خاطرة وطمأنينة.\n` +
+    `🌌 *10:30 ليلاً:* قصة وعبرة من التراث الجزائري والمغرب الأوسط والأندلس.\n` +
+    `🤲 *02:00 بعد منتصف الليل:* تذكير بقيام الليل.\n` +
+    `🌙 *08:00 مساء الأحد والأربعاء:* تذكير بصيام الإثنين والخميس.\n\n` +
     `💬 *التفاعل والأسئلة:*\n` +
     `يمكنكنّ المشاركة وطرح الأسئلة في المجموعة، ` +
     `وستحاول ريحانة الإجابة عنها بأدب ووضوح، مع التنبيه إلى الرجوع ` +
@@ -68,7 +78,7 @@ const INTRO_TEXT =
     getFooter();
 
 // ==========================================================
-// برومبتات المنشورات اليومية الأربعة (بالفصحى)
+// برومبتات المنشورات المجدولة (بالفصحى)
 // ==========================================================
 const PROMPTS = {
     azkar_sabah:
@@ -84,7 +94,24 @@ const PROMPTS = {
     stories_masa:
         'اكتب قصة ملهمة قصيرة جداً من التراث الجزائري القديم ' +
         'والصالحين في المغرب الأوسط والأندلس مليئة بالعبر والمواعظ. ' +
-        'لا تنسب حكاية أو قولاً إلى شخص بعينه إن لم تكن النسبة موثوقة.'
+        'لا تنسب حكاية أو قولاً إلى شخص بعينه إن لم تكن النسبة موثوقة.',
+    qiyam:
+        'اكتب تذكيراً قصيراً ورقيقاً للأخوات بقيام الليل وفضله، مع دعوة ' +
+        'إلى الدعاء والاستغفار ولو بركعتين. لا تخترع آية أو حديثاً أو فضلاً غير ثابت.',
+    siyam_ithnayn:
+        'اليوم الأحد. اكتب تذكيراً قصيراً ولطيفاً للأخوات بصيام غدٍ الإثنين ' +
+        'تطوعاً، مع التذكير بالنية وفضله. لا تخترع حديثاً أو فضلاً غير ثابت.',
+    siyam_khamis:
+        'اليوم الأربعاء. اكتب تذكيراً قصيراً ولطيفاً للأخوات بصيام غدٍ الخميس ' +
+        'تطوعاً، مع التذكير بالنية وفضله. لا تخترع حديثاً أو فضلاً غير ثابت.',
+    hikma_sabah:
+        'اكتب حكمة إيمانية واحدة عميقة وهادئة ومطمئنة، بأسلوب بليغ شاعري ' +
+        'يلامس القلب ويبعث على التفاؤل بالله مع بداية اليوم، في بضعة أسطر. ' +
+        'اكتبها من إنشائك، ولا تنسبها إلى أحد ولا تقدمها على أنها آية أو حديث.',
+    hikma_layl:
+        'اكتب خاطرة إيمانية مسائية عميقة وهادئة، بأسلوب بليغ شاعري فيه ' +
+        'فضفضة رقيقة تواسي القلب المتعب وتطمئنه برحمة الله ولطفه، في بضعة أسطر. ' +
+        'اكتبها من إنشائك، ولا تنسبها إلى أحد ولا تقدمها على أنها آية أو حديث.'
 };
 
 // ==========================================================
@@ -148,7 +175,8 @@ let state = {
     activeGroups: [],
     latestPostByGroup: {},
     history: {},
-    repliedIds: []
+    repliedIds: [],
+    lastAzkarSabahDate: ''
 };
 
 function loadState() {
@@ -281,6 +309,7 @@ async function broadcastDailyPost(sock, promptType, label) {
         try {
             await sock.sendMessage(groupId, { text: fullMessage });
             state.latestPostByGroup[groupId] = generated;
+            if (promptType === 'azkar_sabah') state.lastAzkarSabahDate = getRiyadhNow().date;
             saveState();
             console.log(`✅ تم نشر (${label}) في المجموعة: ${groupId}`);
             await new Promise(res => setTimeout(res, 5000));
@@ -290,10 +319,34 @@ async function broadcastDailyPost(sock, promptType, label) {
     }
 }
 
+// إذا كان البوت متوقفاً وقت أذكار الصباح، ينشرها عند عودته قبل الظهر
+function getRiyadhNow() {
+    const now = new Date();
+    return {
+        date: now.toLocaleDateString('en-CA', { timeZone: 'Asia/Riyadh' }),
+        hour: Number(now.toLocaleTimeString('en-GB', { timeZone: 'Asia/Riyadh' }).slice(0, 2))
+    };
+}
+
+let catchUpRunning = false;
+
+async function catchUpMorningPost(sock) {
+    const { date, hour } = getRiyadhNow();
+    if (catchUpRunning || hour < 6 || hour >= 12 || state.lastAzkarSabahDate === date) return;
+
+    catchUpRunning = true;
+    try {
+        await broadcastDailyPost(sock, 'azkar_sabah', 'أذكار الصباح');
+    } finally {
+        catchUpRunning = false;
+    }
+}
+
 // ==========================================================
 // تشغيل البوت والربط بواتساب
 // ==========================================================
 let cronStarted = false;
+let currentSock = null; // الاتصال الحالي، حتى لا تنشر الجدولة عبر اتصال قديم مقطوع
 
 async function startRayhana() {
     loadState();
@@ -326,6 +379,7 @@ async function startRayhana() {
         }, 4000);
     }
 
+    currentSock = sock;
     sock.ev.on('creds.update', saveCreds);
 
     sock.ev.on('connection.update', (update) => {
@@ -339,12 +393,19 @@ async function startRayhana() {
 
             if (!cronStarted) {
                 cronStarted = true;
-                cron.schedule('0 6 * * *', () => broadcastDailyPost(sock, 'azkar_sabah', 'أذكار الصباح'), { timezone: 'Asia/Riyadh' });
-                cron.schedule('0 12 * * *', () => broadcastDailyPost(sock, 'stories_sabah', 'قصة الظهر'), { timezone: 'Asia/Riyadh' });
-                cron.schedule('0 17 * * *', () => broadcastDailyPost(sock, 'azkar_masa', 'أذكار المساء'), { timezone: 'Asia/Riyadh' });
-                cron.schedule('30 22 * * *', () => broadcastDailyPost(sock, 'stories_masa', 'قصة الليل'), { timezone: 'Asia/Riyadh' });
-                console.log('⏰ تم تفعيل جدولة المنشورات الأربعة بتوقيت مكة المكرمة.');
+                cron.schedule('0 6 * * *', () => broadcastDailyPost(currentSock, 'azkar_sabah', 'أذكار الصباح'), { timezone: 'Asia/Riyadh' });
+                cron.schedule('0 12 * * *', () => broadcastDailyPost(currentSock, 'stories_sabah', 'قصة الظهر'), { timezone: 'Asia/Riyadh' });
+                cron.schedule('0 17 * * *', () => broadcastDailyPost(currentSock, 'azkar_masa', 'أذكار المساء'), { timezone: 'Asia/Riyadh' });
+                cron.schedule('30 22 * * *', () => broadcastDailyPost(currentSock, 'stories_masa', 'قصة الليل'), { timezone: 'Asia/Riyadh' });
+                cron.schedule('0 9 * * *', () => broadcastDailyPost(currentSock, 'hikma_sabah', 'حكمة الصباح'), { timezone: 'Asia/Riyadh' });
+                cron.schedule('0 21 * * *', () => broadcastDailyPost(currentSock, 'hikma_layl', 'خاطرة الليل'), { timezone: 'Asia/Riyadh' });
+                cron.schedule('0 2 * * *', () => broadcastDailyPost(currentSock, 'qiyam', 'تذكير قيام الليل'), { timezone: 'Asia/Riyadh' });
+                cron.schedule('0 20 * * 0', () => broadcastDailyPost(currentSock, 'siyam_ithnayn', 'تذكير صيام الإثنين'), { timezone: 'Asia/Riyadh' });
+                cron.schedule('0 20 * * 3', () => broadcastDailyPost(currentSock, 'siyam_khamis', 'تذكير صيام الخميس'), { timezone: 'Asia/Riyadh' });
+                console.log('⏰ تم تفعيل جدولة المنشورات بتوقيت مكة المكرمة.');
             }
+
+            catchUpMorningPost(sock);
         }
     });
 
