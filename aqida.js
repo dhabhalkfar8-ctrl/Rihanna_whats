@@ -49,6 +49,14 @@ const DINNER = [
     'يماا حابة نتعشى معاك، واش كاين اليوم؟'
 ];
 
+// أول رسالة: تتبعث مرة وحدة وقت الغدا، وحنين هي اللي تقرر
+const INVITE =
+    'يما راني جيعانة، وقتاش الغدا؟ 🥺\n\n' +
+    '(أنا برنامج ريحانة نلعب دور عقيدة. إذا تحبي نكمل نبعثلك جاوبي «إيه»، ' +
+    'وباش نحبس في أي وقت ابعثي .حبسي)';
+
+const isYes = (text) => /^(إيه|ايه|اه|آه|واه|نعم)[\s.!❤🤍]*$/u.test(text);
+
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
 
 // واتساب الحديث قد يعطي المحادثة معرف @lid، والرقم يكون في senderPn
@@ -56,4 +64,4 @@ function isMama(key) {
     return !!MAMA_JID && (key.remoteJid === MAMA_JID || key.senderPn === MAMA_JID);
 }
 
-module.exports = { AQIDA_PROMPT, MAMA_JID, TIMEZONE, MORNING, EVENING, BREAKFAST, LUNCH, DINNER, pick, isMama };
+module.exports = { AQIDA_PROMPT, MAMA_JID, TIMEZONE, MORNING, EVENING, BREAKFAST, LUNCH, DINNER, INVITE, isYes, pick, isMama };
