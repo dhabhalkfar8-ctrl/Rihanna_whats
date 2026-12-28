@@ -254,10 +254,12 @@ ${userText}
     try {
         const response = await groq.chat.completions.create({
             model: MODEL,
-            messages: [
-                { role: 'system', content: systemPrompt },
-                { role: 'user', content: prompt }
-            ],
+            messages: systemPrompt === aqida.AQIDA_PROMPT
+                ? aqida.chatMessages(history || [], userText)
+                : [
+                    { role: 'system', content: systemPrompt },
+                    { role: 'user', content: prompt }
+                ],
             temperature: 0.75,
             max_completion_tokens: 4096,
             reasoning_effort: 'high',
@@ -391,6 +393,14 @@ let currentSock = null; // الاتصال الحالي، حتى لا تنشر ا
 
 async function startRayhana() {
     loadState();
+
+    // مسح ذاكرة عقيدة القديمة مرة وحدة، حتى لا تقلد ردودها المكررة
+    if (state.aqidaMemoryVersion !== 2) {
+        delete state.history[aqida.MAMA_JID];
+        delete state.history[aqida.TEST_JID];
+        state.aqidaMemoryVersion = 2;
+        saveState();
+    }
     const { state: authState, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
     const { version } = await fetchLatestBaileysVersion();
 
@@ -588,7 +598,7 @@ async function startRayhana() {
                 const playAqida = !!role && !state[role.paused];
 
                 const senderName = msg.pushName || 'صديق';
-                const history = state.history[historyId] || [];
+                const history = [...(state.history[historyId] || [])];
 
                 addToHistory(historyId, senderName, text);
 
