@@ -180,6 +180,7 @@ let state = {
     repliedIds: [],
     aqidaInviteSent: false,
     aqidaInvitePending: false,
+    mamaChatId: '', // معرف محادثتها كما يصل من واتساب (قد يكون @lid)
     aqidaPaused: true, // ما يبدا دور عقيدة حتى تشغله حنين بنفسها
     lastAzkarSabahDate: ''
 };
@@ -331,7 +332,7 @@ async function sendToMama(sock, messages) {
     if (state.aqidaPaused && !invite) return;
     try {
         const text = invite ? aqida.INVITE : aqida.pick(messages);
-        await sock.sendMessage(aqida.MAMA_JID, { text });
+        await sock.sendMessage(state.mamaChatId || aqida.MAMA_JID, { text });
         if (invite) {
             state.aqidaInviteSent = true;
             state.aqidaInvitePending = true;
@@ -563,6 +564,7 @@ async function startRayhana() {
                     continue;
                 }
                 const playAqida = isMama && !state.aqidaPaused;
+                if (isMama) state.mamaChatId = chatId;
 
                 const senderName = msg.pushName || 'صديق';
                 const history = state.history[historyId] || [];
@@ -579,6 +581,14 @@ async function startRayhana() {
                 if (reply) {
                     await sock.sendMessage(chatId, { text: reply }, { quoted: msg });
                     addToHistory(historyId, 'ريحانة', reply);
+                }
+
+                // إذا ما وصلتهاش الدعوة المجدولة، تجيها مع أول رسالة منها
+                if (isMama && state.aqidaPaused && !state.aqidaInviteSent) {
+                    await sock.sendMessage(chatId, { text: aqida.INVITE });
+                    state.aqidaInviteSent = true;
+                    state.aqidaInvitePending = true;
+                    addToHistory(historyId, 'ريحانة', aqida.INVITE);
                 }
             }
         }
