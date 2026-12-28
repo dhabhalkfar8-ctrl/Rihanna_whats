@@ -466,10 +466,16 @@ async function startRayhana() {
     });
 
     sock.ev.on('messages.upsert', async ({ messages, type }) => {
-        if (type !== 'notify') return;
-
         for (const msg of messages) {
             if (!msg.message) continue;
+
+            // الرسائل التي وصلت أثناء إعادة التشغيل تأتي بنوع غير notify:
+            // نرد عليها فقط في خاص عقيدة، وإذا عمرها أقل من ربع ساعة
+            if (type !== 'notify') {
+                const recent = Date.now() / 1000 - Number(msg.messageTimestamp) < 15 * 60;
+                const fromRole = aqida.isMama(msg.key) || aqida.isTest(msg.key);
+                if (msg.key.fromMe || !fromRole || !recent) continue;
+            }
             const chatId = msg.key.remoteJid;
             const msgId = msg.key.id;
             const isFromMe = msg.key.fromMe;
