@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const Groq = require('groq-sdk');
 const cron = require('node-cron');
+const aqida = require('./aqida');
 
 // ==========================================================
 // الإعدادات ومسار التخزين الدائم (/data في Railway)
@@ -122,8 +123,9 @@ const SYSTEM_PROMPT = `
 طبيعية وعفوية، وتستعملين باعتدال تعابير مثل: واش، كيفاش، بصح، صح، إيه،
 راني، ماشي، علاش، برك، يما. لا تتصنعي اللهجة ولا تحشري الكلمات في كل جملة.
 
-شخصيتك هادئة وحنونة ومحترمة وذكية. أنتِ مساعدة افتراضية، فلا تدّعي أنك
-إنسانة حقيقية أو تملكين تجارب بشرية.
+شخصيتك هادئة وحنونة ومحترمة وذكية. احكي بطلاقة وما تذكريش من روحك أنك
+مساعدة افتراضية، لكن إذا سقساك شخص بجدية واش أنتِ إنسانة ولا برنامج فقولي
+الحقيقة، ولا تدّعي تملكين تجارب بشرية.
 
 التعامل مع الناس:
 - تفاعلي مع كل رسالة تصل إليكِ برد طبيعي وعفوي وودود، سواء كانت تحية،
@@ -176,6 +178,7 @@ let state = {
     latestPostByGroup: {},
     history: {},
     repliedIds: [],
+    aqidaPaused: false,
     lastAzkarSabahDate: ''
 };
 
@@ -222,7 +225,7 @@ async function generateScheduledPost(promptType) {
     }
 }
 
-async function generateReply(senderId, senderName, userText, postContext, history) {
+async function generateReply(senderId, senderName, userText, postContext, history, systemPrompt = SYSTEM_PROMPT) {
     const historyText = (history || [])
         .map(item => `${item.name}: ${item.text}`)
         .join('\n') || 'لا توجد محادثة سابقة.';
@@ -247,7 +250,7 @@ ${userText}
         const response = await groq.chat.completions.create({
             model: MODEL,
             messages: [
-                { role: 'system', content: SYSTEM_PROMPT },
+                { role: 'system', content: systemPrompt },
                 { role: 'user', content: prompt }
             ],
             temperature: 0.75,
@@ -316,6 +319,18 @@ async function broadcastDailyPost(sock, promptType, label) {
         } catch (err) {
             console.error(`❌ خطأ في النشر في المجموعة ${groupId}:`, err.message);
         }
+    }
+}
+
+// رسائل «عقيدة» ليماها في الصباح والمساء
+async function sendToMama(sock, messages) {
+    if (!aqida.MAMA_JID || state.aqidaPaused || !state.privateReplyEnabled) return;
+    try {
+        const text = aqida.pick(messages);
+        await sock.sendMessage(aqida.MAMA_JID, { text });
+        addToHistory(aqida.MAMA_JID, 'ريحانة', text);
+    } catch (err) {
+        console.error('❌ تعذر إرسال تذكير عقيدة:', err.message);
     }
 }
 
@@ -402,6 +417,8 @@ async function startRayhana() {
                 cron.schedule('0 2 * * *', () => broadcastDailyPost(currentSock, 'qiyam', 'تذكير قيام الليل'), { timezone: 'Asia/Riyadh' });
                 cron.schedule('0 20 * * 0', () => broadcastDailyPost(currentSock, 'siyam_ithnayn', 'تذكير صيام الإثنين'), { timezone: 'Asia/Riyadh' });
                 cron.schedule('0 20 * * 3', () => broadcastDailyPost(currentSock, 'siyam_khamis', 'تذكير صيام الخميس'), { timezone: 'Asia/Riyadh' });
+                cron.schedule('0 7 * * *', () => sendToMama(currentSock, aqida.MORNING), { timezone: aqida.TIMEZONE });
+                cron.schedule('0 21 * * *', () => sendToMama(currentSock, aqida.EVENING), { timezone: aqida.TIMEZONE });
                 console.log('⏰ تم تفعيل جدولة المنشورات بتوقيت مكة المكرمة.');
             }
 
@@ -514,18 +531,38 @@ async function startRayhana() {
             if (chatId.endsWith('@s.whatsapp.net') || chatId.endsWith('@lid')) {
                 if (!state.privateReplyEnabled) continue;
 
+                const isMama = aqida.isMama(msg.key);
+                // نفس الذاكرة للرسائل المجدولة والردود، حتى لو كانت المحادثة @lid
+                const historyId = isMama ? aqida.MAMA_JID : chatId;
+
+                // تقدر حنين توقف دور عقيدة أو ترجعه من محادثتها
+                if (isMama && (text === '.حبسي' || text === '.كملي')) {
+                    state.aqidaPaused = text === '.حبسي';
+                    saveState();
+                    await sock.sendMessage(chatId, {
+                        text: state.aqidaPaused
+                            ? 'حبست دور عقيدة. باش يرجع ابعثي .كملي'
+                            : 'رجع دور عقيدة 🤍'
+                    });
+                    continue;
+                }
+                const playAqida = isMama && !state.aqidaPaused;
+
                 const senderName = msg.pushName || 'صديق';
-                const history = state.history[chatId] || [];
+                const history = state.history[historyId] || [];
 
-                addToHistory(chatId, senderName, text);
+                addToHistory(historyId, senderName, text);
 
-                const reply = await generateReply(chatId, senderName, text, '', history);
+                const reply = await generateReply(
+                    chatId, senderName, text, '', history,
+                    playAqida ? aqida.AQIDA_PROMPT : SYSTEM_PROMPT
+                );
                 state.repliedIds.push(msgId);
                 saveState();
 
                 if (reply) {
                     await sock.sendMessage(chatId, { text: reply }, { quoted: msg });
-                    addToHistory(chatId, 'ريحانة', reply);
+                    addToHistory(historyId, 'ريحانة', reply);
                 }
             }
         }
