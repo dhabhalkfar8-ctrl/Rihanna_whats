@@ -178,7 +178,7 @@ let state = {
     latestPostByGroup: {},
     history: {},
     repliedIds: [],
-    aqidaPaused: false,
+    aqidaPaused: true, // ما يبدا دور عقيدة حتى تشغله حنين بنفسها
     lastAzkarSabahDate: ''
 };
 
@@ -419,6 +419,9 @@ async function startRayhana() {
                 cron.schedule('0 20 * * 3', () => broadcastDailyPost(currentSock, 'siyam_khamis', 'تذكير صيام الخميس'), { timezone: 'Asia/Riyadh' });
                 cron.schedule('0 7 * * *', () => sendToMama(currentSock, aqida.MORNING), { timezone: aqida.TIMEZONE });
                 cron.schedule('0 21 * * *', () => sendToMama(currentSock, aqida.EVENING), { timezone: aqida.TIMEZONE });
+                cron.schedule('30 7 * * *', () => sendToMama(currentSock, aqida.BREAKFAST), { timezone: aqida.TIMEZONE });
+                cron.schedule('30 12 * * *', () => sendToMama(currentSock, aqida.LUNCH), { timezone: aqida.TIMEZONE });
+                cron.schedule('30 19 * * *', () => sendToMama(currentSock, aqida.DINNER), { timezone: aqida.TIMEZONE });
                 console.log('⏰ تم تفعيل جدولة المنشورات بتوقيت مكة المكرمة.');
             }
 
@@ -542,7 +545,7 @@ async function startRayhana() {
                     await sock.sendMessage(chatId, {
                         text: state.aqidaPaused
                             ? 'حبست دور عقيدة. باش يرجع ابعثي .كملي'
-                            : 'رجع دور عقيدة 🤍'
+                            : 'بدا دور عقيدة 🤍 هذا برنامج يلعب الدور، وباش تحبسيه ابعثي .حبسي'
                     });
                     continue;
                 }

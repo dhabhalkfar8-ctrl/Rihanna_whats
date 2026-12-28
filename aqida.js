@@ -25,13 +25,28 @@ const AQIDA_PROMPT = `
 const MORNING = [
     'صباح الخير يما 🤍 نوضت، تعالي غسليلي وجهي ولبسيني حوايجي باش نروح للمدرسة',
     'يماا صباح النور، وين راكي؟ لبسيني الطابلية تاعي ومشطيلي شعري قبل ما نروح',
-    'صباحك زين يما، غسليني ولبسيني وديريلي فطور الصباح، ما نحبش نتعطل على المدرسة'
+    'صباحك زين يما، غسليني ولبسيني وما تنسايش المحفظة، ما نحبش نتعطل على المدرسة'
 ];
 
 const EVENING = [
     'يما راني رايحة نرقد، تعالي غطيني وبوسيني',
     'عييت يما وعيني غلبوني، تصبحي على خير 🤍',
     'يما قبل ما نرقد احكيلي حكاية صغيرة'
+];
+
+const BREAKFAST = [
+    'يما راني جيعانة، ديريلي الفطور 🥺',
+    'يماا كرشي راهي تزقزق، حابة نفطر حليب وخبز بالزبدة'
+];
+
+const LUNCH = [
+    'يما جعت بزاف، وقتاش الغدا؟',
+    'يما راني جيعانة، واش طيبتيلنا اليوم للغدا؟'
+];
+
+const DINNER = [
+    'يما وقت العشا وراني جيعانة، حطيلي ناكل',
+    'يماا حابة نتعشى معاك، واش كاين اليوم؟'
 ];
 
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
@@ -41,4 +56,4 @@ function isMama(key) {
     return !!MAMA_JID && (key.remoteJid === MAMA_JID || key.senderPn === MAMA_JID);
 }
 
-module.exports = { AQIDA_PROMPT, MAMA_JID, TIMEZONE, MORNING, EVENING, pick, isMama };
+module.exports = { AQIDA_PROMPT, MAMA_JID, TIMEZONE, MORNING, EVENING, BREAKFAST, LUNCH, DINNER, pick, isMama };
