@@ -180,6 +180,8 @@ let state = {
     repliedIds: [],
     aqidaInviteSent: false,
     aqidaInvitePending: false,
+    testChatId: '',
+    testPaused: false,
     mamaChatId: '', // معرف محادثتها كما يصل من واتساب (قد يكون @lid)
     aqidaPaused: true, // ما يبدا دور عقيدة حتى تشغله حنين بنفسها
     lastAzkarSabahDate: ''
@@ -326,7 +328,19 @@ async function broadcastDailyPost(sock, promptType, label) {
 }
 
 // رسائل «عقيدة» ليماها في الصباح والمساء
+async function sendToTest(sock, messages) {
+    if (!aqida.TEST_JID || state.testPaused || !state.privateReplyEnabled) return;
+    try {
+        const text = aqida.pick(messages);
+        await sock.sendMessage(state.testChatId || aqida.TEST_JID, { text });
+        addToHistory(aqida.TEST_JID, 'ريحانة', text);
+    } catch (err) {
+        console.error('❌ تعذر إرسال رسالة التجربة:', err.message);
+    }
+}
+
 async function sendToMama(sock, messages) {
+    await sendToTest(sock, messages);
     if (!aqida.MAMA_JID || !state.privateReplyEnabled) return;
     const invite = state.aqidaPaused && !state.aqidaInviteSent && messages === aqida.LUNCH;
     if (state.aqidaPaused && !invite) return;
@@ -545,7 +559,19 @@ async function startRayhana() {
 
                 const isMama = aqida.isMama(msg.key);
                 // نفس الذاكرة للرسائل المجدولة والردود، حتى لو كانت المحادثة @lid
-                const historyId = isMama ? aqida.MAMA_JID : chatId;
+                const isTest = !isMama && aqida.isTest(msg.key);
+                const historyId = isMama ? aqida.MAMA_JID : isTest ? aqida.TEST_JID : chatId;
+                if (isTest) {
+                    state.testChatId = chatId;
+                    if (text === '.حبسي' || text === '.كملي') {
+                        state.testPaused = text === '.حبسي';
+                        saveState();
+                        await sock.sendMessage(chatId, {
+                            text: state.testPaused ? 'حبست تجربة عقيدة' : 'رجعت تجربة عقيدة 🤍'
+                        });
+                        continue;
+                    }
+                }
 
                 // تقدر حنين توقف دور عقيدة أو ترجعه من محادثتها
                 // «إيه» تُحسب موافقة فقط في أول جواب بعد رسالة الدعوة
@@ -563,7 +589,7 @@ async function startRayhana() {
                     });
                     continue;
                 }
-                const playAqida = isMama && !state.aqidaPaused;
+                const playAqida = (isMama && !state.aqidaPaused) || (isTest && !state.testPaused);
                 if (isMama) state.mamaChatId = chatId;
 
                 const senderName = msg.pushName || 'صديق';

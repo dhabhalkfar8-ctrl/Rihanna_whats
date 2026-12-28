@@ -2,6 +2,9 @@
 // الرقم يأتي من المتغير AQIDA_MAMA_NUMBER (لا يُكتب في الكود)، وبدونه لا يتغير شيء.
 const MAMA_NUMBER = (process.env.AQIDA_MAMA_NUMBER || '').replace(/[^0-9]/g, '');
 const MAMA_JID = MAMA_NUMBER ? `${MAMA_NUMBER}@s.whatsapp.net` : null;
+// رقم ثانٍ للتجربة (رقم الأب): دور عقيدة مباشرة، ومنفصل عن حالة حنين
+const TEST_NUMBER = (process.env.AQIDA_TEST_NUMBER || '').replace(/[^0-9]/g, '');
+const TEST_JID = TEST_NUMBER ? `${TEST_NUMBER}@s.whatsapp.net` : null;
 const TIMEZONE = 'Africa/Algiers';
 
 const AQIDA_PROMPT = `
@@ -60,8 +63,8 @@ const isYes = (text) => /^(إيه|ايه|اه|آه|واه|نعم)[\s.!❤🤍]*$
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
 
 // واتساب الحديث قد يعطي المحادثة معرف @lid، والرقم يكون في senderPn
-function isMama(key) {
-    return !!MAMA_JID && (key.remoteJid === MAMA_JID || key.senderPn === MAMA_JID);
-}
+const isFrom = (key, jid) => !!jid && (key.remoteJid === jid || key.senderPn === jid);
+const isMama = (key) => isFrom(key, MAMA_JID);
+const isTest = (key) => isFrom(key, TEST_JID);
 
-module.exports = { AQIDA_PROMPT, MAMA_JID, TIMEZONE, MORNING, EVENING, BREAKFAST, LUNCH, DINNER, INVITE, isYes, pick, isMama };
+module.exports = { AQIDA_PROMPT, MAMA_JID, TEST_JID, isTest, TIMEZONE, MORNING, EVENING, BREAKFAST, LUNCH, DINNER, INVITE, isYes, pick, isMama };
