@@ -178,12 +178,12 @@ let state = {
     latestPostByGroup: {},
     history: {},
     repliedIds: [],
-    aqidaInviteSent: false,
-    aqidaInvitePending: false,
+    aqidaIntroSent: false,
+    testIntroSent: false,
     testChatId: '',
     testPaused: false,
     mamaChatId: '', // معرف محادثتها كما يصل من واتساب (قد يكون @lid)
-    aqidaPaused: true, // ما يبدا دور عقيدة حتى تشغله حنين بنفسها
+    aqidaPaused: true, // يبدا دور عقيدة مع أول رسالة من حنين
     lastAzkarSabahDate: ''
 };
 
@@ -341,19 +341,22 @@ async function sendToTest(sock, messages) {
 
 async function sendToMama(sock, messages) {
     await sendToTest(sock, messages);
-    if (!aqida.MAMA_JID || !state.privateReplyEnabled) return;
-    const invite = state.aqidaPaused && !state.aqidaInviteSent && messages === aqida.LUNCH;
-    if (state.aqidaPaused && !invite) return;
+    if (!aqida.MAMA_JID || state.aqidaPaused || !state.privateReplyEnabled) return;
     try {
-        const text = invite ? aqida.INVITE : aqida.pick(messages);
+        const text = aqida.pick(messages);
         await sock.sendMessage(state.mamaChatId || aqida.MAMA_JID, { text });
-        if (invite) {
-            state.aqidaInviteSent = true;
-            state.aqidaInvitePending = true;
-        }
         addToHistory(aqida.MAMA_JID, 'ريحانة', text);
     } catch (err) {
         console.error('❌ تعذر إرسال تذكير عقيدة:', err.message);
+    }
+}
+
+async function sendAndPinSchedule(sock, chatId) {
+    const sent = await sock.sendMessage(chatId, { text: aqida.SCHEDULE });
+    try {
+        await sock.sendMessage(chatId, { pin: sent.key, type: 1, time: 2592000 });
+    } catch (err) {
+        console.error('ℹ️ تعذر تثبيت أوقات عقيدة:', err.message);
     }
 }
 
@@ -561,36 +564,28 @@ async function startRayhana() {
                 // نفس الذاكرة للرسائل المجدولة والردود، حتى لو كانت المحادثة @lid
                 const isTest = !isMama && aqida.isTest(msg.key);
                 const historyId = isMama ? aqida.MAMA_JID : isTest ? aqida.TEST_JID : chatId;
-                if (isTest) {
-                    state.testChatId = chatId;
-                    if (text === '.حبسي' || text === '.كملي') {
-                        state.testPaused = text === '.حبسي';
-                        saveState();
-                        await sock.sendMessage(chatId, {
-                            text: state.testPaused ? 'حبست تجربة عقيدة' : 'رجعت تجربة عقيدة 🤍'
-                        });
-                        continue;
-                    }
-                }
+                if (isMama) state.mamaChatId = chatId;
+                if (isTest) state.testChatId = chatId;
 
-                // تقدر حنين توقف دور عقيدة أو ترجعه من محادثتها
-                // «إيه» تُحسب موافقة فقط في أول جواب بعد رسالة الدعوة
-                const accepted = isMama && state.aqidaInvitePending && aqida.isYes(text);
-                if (isMama) state.aqidaInvitePending = false;
+                const role = isMama
+                    ? { paused: 'aqidaPaused', intro: 'aqidaIntroSent' }
+                    : isTest ? { paused: 'testPaused', intro: 'testIntroSent' } : null;
 
-                if (isMama && (accepted || text === '.حبسي' || text === '.كملي')) {
-                    state.aqidaPaused = text === '.حبسي';
-                    state.aqidaInviteSent = true;
+                if (role && (aqida.isStop(text) || aqida.isResume(text))) {
+                    state[role.paused] = aqida.isStop(text);
                     saveState();
                     await sock.sendMessage(chatId, {
-                        text: state.aqidaPaused
-                            ? 'حبست دور عقيدة. باش يرجع ابعثي .كملي'
-                            : 'بدا دور عقيدة 🤍 هذا برنامج يلعب الدور، وباش تحبسيه ابعثي .حبسي'
+                        text: state[role.paused]
+                            ? 'حبست دور عقيدة. باش يرجع قوليلي: كملي'
+                            : 'رجعت عقيدة 🤍'
                     });
                     continue;
                 }
-                const playAqida = (isMama && !state.aqidaPaused) || (isTest && !state.testPaused);
-                if (isMama) state.mamaChatId = chatId;
+
+                // أول رسالة تشغل عقيدة مباشرة بلا أوامر
+                const firstTime = !!role && !state[role.intro];
+                if (firstTime) state[role.paused] = false;
+                const playAqida = !!role && !state[role.paused];
 
                 const senderName = msg.pushName || 'صديق';
                 const history = state.history[historyId] || [];
@@ -609,12 +604,10 @@ async function startRayhana() {
                     addToHistory(historyId, 'ريحانة', reply);
                 }
 
-                // إذا ما وصلتهاش الدعوة المجدولة، تجيها مع أول رسالة منها
-                if (isMama && state.aqidaPaused && !state.aqidaInviteSent) {
-                    await sock.sendMessage(chatId, { text: aqida.INVITE });
-                    state.aqidaInviteSent = true;
-                    state.aqidaInvitePending = true;
-                    addToHistory(historyId, 'ريحانة', aqida.INVITE);
+                if (firstTime) {
+                    await sendAndPinSchedule(sock, chatId);
+                    state[role.intro] = true;
+                    saveState();
                 }
             }
         }

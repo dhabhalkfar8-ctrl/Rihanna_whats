@@ -52,13 +52,21 @@ const DINNER = [
     'يماا حابة نتعشى معاك، واش كاين اليوم؟'
 ];
 
-// أول رسالة: تتبعث مرة وحدة (وقت الغدا أو مع أول رسالة منها)، وحنين هي اللي تقرر
-const INVITE =
-    'يما راني هنا، وحشتيني 🥺\n\n' +
-    '(أنا برنامج ريحانة نلعب دور عقيدة. إذا تحبي نكمل نبعثلك جاوبي «إيه»، ' +
-    'وباش نحبس في أي وقت ابعثي .حبسي)';
+// تتبعث وتتثبت مع أول رسالة، باش تكون المعلومة دايما قدامها
+const SCHEDULE =
+    '🤍 *أوقات بنتك عقيدة* (بتوقيت الجزائر)\n\n' +
+    '07:00 الغسل واللبس والمدرسة\n' +
+    '07:30 الفطور\n' +
+    '12:30 الغدا\n' +
+    '19:30 العشا\n' +
+    '21:00 النوم\n\n' +
+    'يما حنين، هذا برنامج ريحانة يلعب دور عقيدة، ماشي إنسانة حقيقية.\n' +
+    'باش نحبس قوليلي: حبسي\n' +
+    'وباش نرجع قوليلي: كملي';
 
-const isYes = (text) => /^(إيه|ايه|اه|آه|واه|نعم)[\s.!❤🤍]*$/u.test(text);
+// بلا نقطة وبلا أوامر: كلمة وحدها تكفي (والصيغة القديمة بالنقطة تبقى تخدم)
+const isStop = (text) => /^\.?(حبسي|توقفي|وقفي)( يا عقيدة)?[\s.!❤🤍]*$/u.test(text);
+const isResume = (text) => /^\.?كملي( يا عقيدة)?[\s.!❤🤍]*$/u.test(text);
 
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
 
@@ -67,4 +75,4 @@ const isFrom = (key, jid) => !!jid && (key.remoteJid === jid || key.senderPn ===
 const isMama = (key) => isFrom(key, MAMA_JID);
 const isTest = (key) => isFrom(key, TEST_JID);
 
-module.exports = { AQIDA_PROMPT, MAMA_JID, TEST_JID, isTest, TIMEZONE, MORNING, EVENING, BREAKFAST, LUNCH, DINNER, INVITE, isYes, pick, isMama };
+module.exports = { AQIDA_PROMPT, MAMA_JID, TEST_JID, isTest, TIMEZONE, MORNING, EVENING, BREAKFAST, LUNCH, DINNER, SCHEDULE, isStop, isResume, pick, isMama };
