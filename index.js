@@ -186,6 +186,7 @@ let state = {
     history: {},
     repliedIds: [],
     sahabaIndex: 0,
+    mamaScheduleOff: false,
     quizIndex: 0,
     quizPending: false,
     aqidaIntroSent: false,
@@ -369,7 +370,7 @@ async function sendToTest(sock, messages) {
 
 async function sendToMama(sock, messages) {
     await sendToTest(sock, messages);
-    if (!aqida.MAMA_JID || state.aqidaPaused || !state.privateReplyEnabled) return;
+    if (!aqida.MAMA_JID || state.mamaScheduleOff || state.aqidaPaused || !state.privateReplyEnabled) return;
     try {
         const text = aqida.pick(messages);
         await sock.sendMessage(state.mamaChatId || aqida.MAMA_JID, { text });
@@ -417,6 +418,21 @@ async function postQuizAnswer(sock) {
     state.quizPending = false;
     state.quizIndex++;
     saveState();
+}
+
+// «أوف» و«أون»: توقيف وإرجاع رسائل عقيدة المجدولة لحنين فقط (الردود تبقى)
+async function handleScheduleSwitch(sock, chatId, text) {
+    const word = text.trim().toLowerCase();
+    const off = /^\.?([اأ]وف|off)$/.test(word);
+    if (!off && !/^\.?([اأ]ون|on)$/.test(word)) return false;
+    state.mamaScheduleOff = off;
+    saveState();
+    await sock.sendMessage(chatId, {
+        text: off
+            ? 'حبست رسائل الأوقات لحنين 🔕 باش ترجع اكتب: أون'
+            : 'رجعت رسائل الأوقات لحنين 🔔'
+    });
+    return true;
 }
 
 // إذا كان البوت متوقفاً وقت أذكار الصباح، ينشرها عند عودته قبل الظهر
@@ -566,6 +582,7 @@ async function startRayhana() {
                     continue;
                 }
                 // معاينة منشور السيرة القادم هنا فقط، بدون نشره في المجموعات
+                if (await handleScheduleSwitch(sock, chatId, text)) continue;
                 if (text === '.معاينة') {
                     const next = state.sahabaIndex;
                     const post = await generateScheduledPost('sahaba');
@@ -650,6 +667,12 @@ async function startRayhana() {
             // 3. الرد في المحادثات الخاصة (يدعم @s.whatsapp.net و @lid في واتساب الحديث)
             if (chatId.endsWith('@s.whatsapp.net') || chatId.endsWith('@lid')) {
                 if (!state.privateReplyEnabled) continue;
+
+                if (aqida.isTest(msg.key) && await handleScheduleSwitch(sock, chatId, text)) {
+                    state.repliedIds.push(msgId);
+                    saveState();
+                    continue;
+                }
 
                 if (await handleQuran(sock, chatId, text)) {
                     state.repliedIds.push(msgId);
