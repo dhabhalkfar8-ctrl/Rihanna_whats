@@ -10,6 +10,7 @@ const path = require('path');
 const Groq = require('groq-sdk');
 const cron = require('node-cron');
 const aqida = require('./aqida');
+const extra = require('./extra');
 
 // ==========================================================
 // الإعدادات ومسار التخزين الدائم (/data في Railway)
@@ -64,7 +65,11 @@ const INTRO_TEXT =
     `وأن ينفعنا بما نقرأ ونتعلم.\n\n` +
     `⏰ *برنامج النشر اليومي بتوقيت مكة المكرمة:*\n` +
     `☀️ *06:00 صباحاً:* أذكار الصباح.\n` +
+    `🌿 *08:00 صباحاً و06:00 مساءً:* من سيرة الصحابة والصحابيات.\n` +
     `🤍 *09:00 صباحاً:* حكمة إيمانية.\n` +
+    `🕌 *10:00 صباح الجمعة:* تذكير الجمعة.\n` +
+    `❓ *04:00 مساء السبت:* سؤال الأسبوع، وجوابه الأحد.\n` +
+    `🌕 *07:00 مساءً قبل الأيام البيض:* تذكير بصيامها.\n` +
     `📖 *12:00 ظهراً:* قصة إسلامية وعبرة.\n` +
     `🌙 *05:00 مساءً:* أذكار المساء.\n` +
     `🕊️ *09:00 ليلاً:* خاطرة وطمأنينة.\n` +
@@ -179,6 +184,9 @@ let state = {
     latestPostByGroup: {},
     history: {},
     repliedIds: [],
+    sahabaIndex: 0,
+    quizIndex: 0,
+    quizPending: false,
     aqidaIntroSent: false,
     testIntroSent: false,
     testChatId: '',
@@ -227,12 +235,16 @@ function limitWords(text, max) {
 }
 
 async function generateScheduledPost(promptType) {
+    // قصص الصحابة تتناوب على قائمة الوقائع
+    const content = promptType === 'sahaba'
+        ? extra.sahabaPrompt(extra.SAHABA[state.sahabaIndex++ % extra.SAHABA.length])
+        : PROMPTS[promptType];
     try {
         const response = await groq.chat.completions.create({
             model: MODEL,
             messages: [{
                 role: 'user',
-                content: `${PROMPTS[promptType]}\nلا يتجاوز المنشور ${MAX_POST_WORDS} كلمة، واختمه بجملة تامة.`
+                content: `${content}\nلا يتجاوز المنشور ${MAX_POST_WORDS} كلمة، واختمه بجملة تامة.`
             }],
             temperature: 0.7
         });
@@ -375,6 +387,37 @@ async function sendAndPinSchedule(sock, chatId) {
     }
 }
 
+// منشور نصه جاهز (الجمعة، الأيام البيض، سؤال الأسبوع)
+async function broadcastText(sock, text, label) {
+    for (const groupId of state.activeGroups) {
+        try {
+            await sock.sendMessage(groupId, { text: `${getHijriDate()}\n\n${text}\n\n${getFooter()}` });
+            state.latestPostByGroup[groupId] = text;
+            saveState();
+            console.log(`✅ تم نشر (${label}) في المجموعة: ${groupId}`);
+            await new Promise(res => setTimeout(res, 5000));
+        } catch (err) {
+            console.error(`❌ خطأ في النشر في المجموعة ${groupId}:`, err.message);
+        }
+    }
+}
+
+async function postQuizQuestion(sock) {
+    if (state.activeGroups.length === 0) return;
+    const [question] = extra.QUIZ[state.quizIndex % extra.QUIZ.length];
+    state.quizPending = true;
+    await broadcastText(sock, `❓ *سؤال الأسبوع*\n\n${question}\n\nشاركننا الإجابة، والجواب غداً إن شاء الله 🤍`, 'سؤال الأسبوع');
+}
+
+async function postQuizAnswer(sock) {
+    if (!state.quizPending) return;
+    const [question, answer] = extra.QUIZ[state.quizIndex % extra.QUIZ.length];
+    await broadcastText(sock, `✅ *جواب سؤال الأسبوع*\n\n${question}\n${answer}`, 'جواب السؤال');
+    state.quizPending = false;
+    state.quizIndex++;
+    saveState();
+}
+
 // إذا كان البوت متوقفاً وقت أذكار الصباح، ينشرها عند عودته قبل الظهر
 function getRiyadhNow() {
     const now = new Date();
@@ -471,6 +514,16 @@ async function startRayhana() {
                 cron.schedule('30 7 * * *', () => sendToMama(currentSock, aqida.BREAKFAST), { timezone: aqida.TIMEZONE });
                 cron.schedule('30 12 * * *', () => sendToMama(currentSock, aqida.LUNCH), { timezone: aqida.TIMEZONE });
                 cron.schedule('30 19 * * *', () => sendToMama(currentSock, aqida.DINNER), { timezone: aqida.TIMEZONE });
+                const riyadh = { timezone: 'Asia/Riyadh' };
+                cron.schedule('0 8 * * *', () => broadcastDailyPost(currentSock, 'sahaba', 'سيرة الصباح'), riyadh);
+                cron.schedule('0 18 * * *', () => broadcastDailyPost(currentSock, 'sahaba', 'سيرة المساء'), riyadh);
+                cron.schedule('0 10 * * 5', () => broadcastText(currentSock, extra.FRIDAY, 'منشور الجمعة'), riyadh);
+                cron.schedule('0 19 * * *', () => {
+                    const text = extra.whiteDaysMessage();
+                    if (text) broadcastText(currentSock, text, 'الأيام البيض');
+                }, riyadh);
+                cron.schedule('0 16 * * 6', () => postQuizQuestion(currentSock), riyadh);
+                cron.schedule('0 16 * * 0', () => postQuizAnswer(currentSock), riyadh);
                 console.log('⏰ تم تفعيل جدولة المنشورات بتوقيت مكة المكرمة.');
             }
 
