@@ -10,6 +10,8 @@ const path = require('path');
 const Groq = require('groq-sdk');
 const cron = require('node-cron');
 const aqida = require('./aqida');
+const extra = require('./extra');
+const { handleQuran } = require('./quran');
 
 // ==========================================================
 // الإعدادات ومسار التخزين الدائم (/data في Railway)
@@ -23,6 +25,7 @@ const STATE_FILE = path.join(DATA_DIR, 'rayhana_state.json');
 
 const MODEL = 'openai/gpt-oss-120b';
 const MAX_HISTORY = 12;
+const MAX_POST_WORDS = 160;
 
 // مكتبة Baileys قد ترمي خطأ غير معالج (bad-request) عند فشل فك تشفير رسالة،
 // فنسجّله ونكمل بدل أن يتوقف البوت.
@@ -63,7 +66,11 @@ const INTRO_TEXT =
     `وأن ينفعنا بما نقرأ ونتعلم.\n\n` +
     `⏰ *برنامج النشر اليومي بتوقيت مكة المكرمة:*\n` +
     `☀️ *06:00 صباحاً:* أذكار الصباح.\n` +
+    `🌿 *08:00 صباحاً و06:00 مساءً:* من سيرة الصحابة والصحابيات.\n` +
     `🤍 *09:00 صباحاً:* حكمة إيمانية.\n` +
+    `🕌 *10:00 صباح الجمعة:* تذكير الجمعة.\n` +
+    `❓ *04:00 مساء السبت:* سؤال الأسبوع، وجوابه الأحد.\n` +
+    `🌕 *07:00 مساءً قبل الأيام البيض:* تذكير بصيامها.\n` +
     `📖 *12:00 ظهراً:* قصة إسلامية وعبرة.\n` +
     `🌙 *05:00 مساءً:* أذكار المساء.\n` +
     `🕊️ *09:00 ليلاً:* خاطرة وطمأنينة.\n` +
@@ -178,6 +185,9 @@ let state = {
     latestPostByGroup: {},
     history: {},
     repliedIds: [],
+    sahabaIndex: 0,
+    quizIndex: 0,
+    quizPending: false,
     aqidaIntroSent: false,
     testIntroSent: false,
     testChatId: '',
@@ -216,14 +226,30 @@ function addToHistory(chatId, name, text) {
 // ==========================================================
 // دوال الذكاء الاصطناعي (توليد المنشورات + توليد الردود)
 // ==========================================================
+// إذا تجاوز النموذج الحد، نقص عند آخر سطر أو جملة كاملة
+function limitWords(text, max) {
+    const words = [...text.matchAll(/\S+/g)];
+    if (words.length <= max) return text;
+    const cut = text.slice(0, words[max].index);
+    const end = Math.max(...['\n', '.', '!', '؟'].map(c => cut.lastIndexOf(c)));
+    return (end > 0 ? cut.slice(0, end + 1) : cut).trim();
+}
+
 async function generateScheduledPost(promptType) {
+    // قصص الصحابة تتناوب على قائمة الوقائع
+    const content = promptType === 'sahaba'
+        ? extra.sahabaPrompt(extra.SAHABA[state.sahabaIndex++ % extra.SAHABA.length])
+        : PROMPTS[promptType];
     try {
         const response = await groq.chat.completions.create({
             model: MODEL,
-            messages: [{ role: 'user', content: PROMPTS[promptType] }],
+            messages: [{
+                role: 'user',
+                content: `${content}\nلا يتجاوز المنشور ${MAX_POST_WORDS} كلمة، واختمه بجملة تامة.`
+            }],
             temperature: 0.7
         });
-        return (response.choices[0]?.message?.content || '').trim();
+        return limitWords((response.choices[0]?.message?.content || '').trim(), MAX_POST_WORDS);
     } catch (err) {
         console.error(`خطأ في توليد منشور (${promptType}):`, err.message);
         return null;
@@ -362,6 +388,37 @@ async function sendAndPinSchedule(sock, chatId) {
     }
 }
 
+// منشور نصه جاهز (الجمعة، الأيام البيض، سؤال الأسبوع)
+async function broadcastText(sock, text, label) {
+    for (const groupId of state.activeGroups) {
+        try {
+            await sock.sendMessage(groupId, { text: `${getHijriDate()}\n\n${text}\n\n${getFooter()}` });
+            state.latestPostByGroup[groupId] = text;
+            saveState();
+            console.log(`✅ تم نشر (${label}) في المجموعة: ${groupId}`);
+            await new Promise(res => setTimeout(res, 5000));
+        } catch (err) {
+            console.error(`❌ خطأ في النشر في المجموعة ${groupId}:`, err.message);
+        }
+    }
+}
+
+async function postQuizQuestion(sock) {
+    if (state.activeGroups.length === 0) return;
+    const [question] = extra.QUIZ[state.quizIndex % extra.QUIZ.length];
+    state.quizPending = true;
+    await broadcastText(sock, `❓ *سؤال الأسبوع*\n\n${question}\n\nشاركننا الإجابة، والجواب غداً إن شاء الله 🤍`, 'سؤال الأسبوع');
+}
+
+async function postQuizAnswer(sock) {
+    if (!state.quizPending) return;
+    const [question, answer] = extra.QUIZ[state.quizIndex % extra.QUIZ.length];
+    await broadcastText(sock, `✅ *جواب سؤال الأسبوع*\n\n${question}\n${answer}`, 'جواب السؤال');
+    state.quizPending = false;
+    state.quizIndex++;
+    saveState();
+}
+
 // إذا كان البوت متوقفاً وقت أذكار الصباح، ينشرها عند عودته قبل الظهر
 function getRiyadhNow() {
     const now = new Date();
@@ -458,6 +515,16 @@ async function startRayhana() {
                 cron.schedule('30 7 * * *', () => sendToMama(currentSock, aqida.BREAKFAST), { timezone: aqida.TIMEZONE });
                 cron.schedule('30 12 * * *', () => sendToMama(currentSock, aqida.LUNCH), { timezone: aqida.TIMEZONE });
                 cron.schedule('30 19 * * *', () => sendToMama(currentSock, aqida.DINNER), { timezone: aqida.TIMEZONE });
+                const riyadh = { timezone: 'Asia/Riyadh' };
+                cron.schedule('0 8 * * *', () => broadcastDailyPost(currentSock, 'sahaba', 'سيرة الصباح'), riyadh);
+                cron.schedule('0 18 * * *', () => broadcastDailyPost(currentSock, 'sahaba', 'سيرة المساء'), riyadh);
+                cron.schedule('0 10 * * 5', () => broadcastText(currentSock, extra.FRIDAY, 'منشور الجمعة'), riyadh);
+                cron.schedule('0 19 * * *', () => {
+                    const text = extra.whiteDaysMessage();
+                    if (text) broadcastText(currentSock, text, 'الأيام البيض');
+                }, riyadh);
+                cron.schedule('0 16 * * 6', () => postQuizQuestion(currentSock), riyadh);
+                cron.schedule('0 16 * * 0', () => postQuizAnswer(currentSock), riyadh);
                 console.log('⏰ تم تفعيل جدولة المنشورات بتوقيت مكة المكرمة.');
             }
 
@@ -496,6 +563,14 @@ async function startRayhana() {
                     state.privateReplyEnabled = true;
                     saveState();
                     await sock.sendMessage(chatId, { text: 'تم تشغيل رد ريحانة في الخاص 🔔' });
+                    continue;
+                }
+                // معاينة منشور السيرة القادم هنا فقط، بدون نشره في المجموعات
+                if (text === '.معاينة') {
+                    const next = state.sahabaIndex;
+                    const post = await generateScheduledPost('sahaba');
+                    state.sahabaIndex = next;
+                    await sock.sendMessage(chatId, { text: post || 'تعذر توليد المعاينة' });
                     continue;
                 }
                 if (text === '.نشر_تجريبي') {
@@ -575,6 +650,12 @@ async function startRayhana() {
             // 3. الرد في المحادثات الخاصة (يدعم @s.whatsapp.net و @lid في واتساب الحديث)
             if (chatId.endsWith('@s.whatsapp.net') || chatId.endsWith('@lid')) {
                 if (!state.privateReplyEnabled) continue;
+
+                if (await handleQuran(sock, chatId, text)) {
+                    state.repliedIds.push(msgId);
+                    saveState();
+                    continue;
+                }
 
                 const isMama = aqida.isMama(msg.key);
                 // نفس الذاكرة للرسائل المجدولة والردود، حتى لو كانت المحادثة @lid
