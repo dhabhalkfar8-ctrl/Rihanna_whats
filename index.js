@@ -23,6 +23,7 @@ const STATE_FILE = path.join(DATA_DIR, 'rayhana_state.json');
 
 const MODEL = 'openai/gpt-oss-120b';
 const MAX_HISTORY = 12;
+const MAX_POST_WORDS = 160;
 
 // مكتبة Baileys قد ترمي خطأ غير معالج (bad-request) عند فشل فك تشفير رسالة،
 // فنسجّله ونكمل بدل أن يتوقف البوت.
@@ -216,14 +217,26 @@ function addToHistory(chatId, name, text) {
 // ==========================================================
 // دوال الذكاء الاصطناعي (توليد المنشورات + توليد الردود)
 // ==========================================================
+// إذا تجاوز النموذج الحد، نقص عند آخر سطر أو جملة كاملة
+function limitWords(text, max) {
+    const words = [...text.matchAll(/\S+/g)];
+    if (words.length <= max) return text;
+    const cut = text.slice(0, words[max].index);
+    const end = Math.max(...['\n', '.', '!', '؟'].map(c => cut.lastIndexOf(c)));
+    return (end > 0 ? cut.slice(0, end + 1) : cut).trim();
+}
+
 async function generateScheduledPost(promptType) {
     try {
         const response = await groq.chat.completions.create({
             model: MODEL,
-            messages: [{ role: 'user', content: PROMPTS[promptType] }],
+            messages: [{
+                role: 'user',
+                content: `${PROMPTS[promptType]}\nلا يتجاوز المنشور ${MAX_POST_WORDS} كلمة، واختمه بجملة تامة.`
+            }],
             temperature: 0.7
         });
-        return (response.choices[0]?.message?.content || '').trim();
+        return limitWords((response.choices[0]?.message?.content || '').trim(), MAX_POST_WORDS);
     } catch (err) {
         console.error(`خطأ في توليد منشور (${promptType}):`, err.message);
         return null;
