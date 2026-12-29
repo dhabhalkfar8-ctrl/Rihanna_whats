@@ -188,6 +188,7 @@ let state = {
     repliedIds: [],
     sahabaIndex: 0,
     mamaScheduleOff: false,
+    khadijaPosted: false,
     quizIndex: 0,
     quizPending: false,
     aqidaIntroSent: false,
@@ -437,6 +438,14 @@ async function handleScheduleSwitch(sock, chatId, text) {
     return true;
 }
 
+async function postKhadijaOnce(sock) {
+    if (state.khadijaPosted || state.activeGroups.length === 0) return;
+    state.khadijaPosted = true; // قبل الإرسال حتى لا يتكرر عند إعادة الاتصال
+    if (state.sahabaIndex === 0) state.sahabaIndex = 1; // لا تعاد نفس الواقعة بعده مباشرة
+    saveState();
+    await broadcastText(sock, extra.KHADIJA, 'منشور خديجة');
+}
+
 // إذا كان البوت متوقفاً وقت أذكار الصباح، ينشرها عند عودته قبل الظهر
 function getRiyadhNow() {
     const now = new Date();
@@ -547,6 +556,7 @@ async function startRayhana() {
             }
 
             catchUpMorningPost(sock);
+            postKhadijaOnce(sock);
         }
     });
 
