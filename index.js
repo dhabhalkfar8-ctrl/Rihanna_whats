@@ -11,6 +11,7 @@ const Groq = require('groq-sdk');
 const cron = require('node-cron');
 const aqida = require('./aqida');
 const extra = require('./extra');
+const { handleQuran } = require('./quran');
 
 // ==========================================================
 // الإعدادات ومسار التخزين الدائم (/data في Railway)
@@ -641,6 +642,12 @@ async function startRayhana() {
             // 3. الرد في المحادثات الخاصة (يدعم @s.whatsapp.net و @lid في واتساب الحديث)
             if (chatId.endsWith('@s.whatsapp.net') || chatId.endsWith('@lid')) {
                 if (!state.privateReplyEnabled) continue;
+
+                if (await handleQuran(sock, chatId, text)) {
+                    state.repliedIds.push(msgId);
+                    saveState();
+                    continue;
+                }
 
                 const isMama = aqida.isMama(msg.key);
                 // نفس الذاكرة للرسائل المجدولة والردود، حتى لو كانت المحادثة @lid
