@@ -54,8 +54,9 @@ function getHijriDate() {
 
 function getFooter() {
     return (
-        `*•قناة رَيْحَانَةُ المَغْرِبِ الأَوْسَطِ•*\n` +
-        `•صدقة جارية للأخت أم حمزة وعقيدة غ ـفر الله لها• 🖤☝🏻`
+        `*• رَيْحَانَةُ المَغْرِبِ الأَوْسَطِ •*\n` +
+        `«صـدقۃ جـاريۃ لأمي جنتي أم حمزة وعقيدة\n` +
+        `غ ـفر الله لها»🦋☝🏻🖤`
     );
 }
 
@@ -248,7 +249,8 @@ async function generateScheduledPost(promptType) {
                 role: 'user',
                 content: `${content}\nلا يتجاوز المنشور ${MAX_POST_WORDS} كلمة، واختمه بجملة تامة.`
             }],
-            temperature: 0.7
+            // سرد الوقائع بحرارة منخفضة حتى يقل الاختلاق
+            temperature: promptType === 'sahaba' ? 0.2 : 0.7
         });
         return limitWords((response.choices[0]?.message?.content || '').trim(), MAX_POST_WORDS);
     } catch (err) {
@@ -587,7 +589,9 @@ async function startRayhana() {
                     const next = state.sahabaIndex;
                     const post = await generateScheduledPost('sahaba');
                     state.sahabaIndex = next;
-                    await sock.sendMessage(chatId, { text: post || 'تعذر توليد المعاينة' });
+                    await sock.sendMessage(chatId, {
+                        text: post ? `${getHijriDate()}\n\n${post}\n\n${getFooter()}` : 'تعذر توليد المعاينة'
+                    });
                     continue;
                 }
                 if (text === '.نشر_تجريبي') {
