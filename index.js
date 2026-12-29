@@ -565,6 +565,14 @@ async function startRayhana() {
                     await sock.sendMessage(chatId, { text: 'تم تشغيل رد ريحانة في الخاص 🔔' });
                     continue;
                 }
+                // معاينة منشور السيرة القادم هنا فقط، بدون نشره في المجموعات
+                if (text === '.معاينة') {
+                    const next = state.sahabaIndex;
+                    const post = await generateScheduledPost('sahaba');
+                    state.sahabaIndex = next;
+                    await sock.sendMessage(chatId, { text: post || 'تعذر توليد المعاينة' });
+                    continue;
+                }
                 if (text === '.نشر_تجريبي') {
                     await sock.sendMessage(chatId, { text: '⏳ جاري إرسال منشور تجريبي للمجموعات المفعّلة...' });
                     await broadcastDailyPost(sock, 'azkar_sabah', 'منشور تجريبي');

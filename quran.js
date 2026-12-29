@@ -1,17 +1,7 @@
 // إرسال سور القرآن صوتاً في الخاص من mp3quran.net
 const SUWAR = require('./suwar.json');
-const BASE = 'https://cdn.mp3quran.net/audio';
-const RECITERS = [
-    ['مشاري العفاسي', 'mishary-alafasy/r1'],
-    ['عبدالرحمن السديس', 'abdulrahman-sudais/r1'],
-    ['ماهر المعيقلي', 'maher-muaiqly/r1'],
-    ['سعد الغامدي', 'saad-ghamdi/r1'],
-    ['سعود الشريم', 'saud-shuraim/r1'],
-    ['محمد صديق المنشاوي', 'muhammad-minshawi/r1'],
-    ['محمود خليل الحصري', 'mahmoud-husary/r1'],
-    ['عبدالباسط عبدالصمد (ورش)', 'abdulbasit-abdulsamad/r2'],
-    ['عمر القزابري (ورش)', 'omar-kazabri/r1']
-];
+// لقطة من قائمة قراء mp3quran.net (الأرقام ثابتة)
+const RECITERS = require('./reciters.json');
 const CHOICE_TTL = 15 * 60 * 1000;
 const MAX_AUDIO_BYTES = 16 * 1024 * 1024; // الأكبر يُرسل كملف
 
@@ -34,13 +24,18 @@ function findSurah(text) {
     return match ? NAMES.indexOf(match[1]) : -1;
 }
 
-const reciterList = (surah) =>
-    `📖 *سورة ${SUWAR[surah]}*\n\nاختاري القارئ، ابعثي الرقم برك:\n\n` +
-    RECITERS.map(([name], i) => `${i + 1}. ${name}`).join('\n');
+// «القراء» أو «القرآن» تفتح القائمة بدون سورة محددة
+const MENU = /^(?:(?:ريحانه|من فضلك|ممكن|نحب|حابه|اريد|ابعثيلي|عطيني) )*(?:القراء|قائمه القراء|القران|القران الكريم|سوره)$/;
+
+const reciterList = () =>
+    `📖 *القراء*\n\nاختاري القارئ، ابعثي الرقم برك:\n\n` +
+    RECITERS.map((r, i) => `${i + 1}. ${r.name}`).join('\n');
+
+const ASK_SURAH = 'شنو هي السورة اللي تريدين أختي الكريمة؟ 🤍';
 
 async function sendSurah(sock, chatId, surah, reciter) {
-    const [name, path] = RECITERS[reciter];
-    const url = `${BASE}/${path}/${String(surah + 1).padStart(3, '0')}.mp3`;
+    const { name, server } = RECITERS[reciter];
+    const url = `${server}${String(surah + 1).padStart(3, '0')}.mp3`;
     try {
         const head = await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(20000) });
         if (!head.ok) throw new Error(`HTTP ${head.status}`);
@@ -55,25 +50,48 @@ async function sendSurah(sock, chatId, surah, reciter) {
     }
 }
 
-const pending = new Map(); // المحادثة -> السورة المطلوبة
+const pending = new Map(); // المحادثة -> { surah?, reciter?, at }
+
+// اسم السورة وحده يكفي بعد ما تسألها ريحانة
+function surahName(text) {
+    const direct = findSurah(text);
+    return direct >= 0 ? direct : NAMES.indexOf(normalize(text));
+}
 
 // ترجع true إذا كانت الرسالة تخص القرآن وتمت معالجتها
 async function handleQuran(sock, chatId, text) {
-    const surah = findSurah(text);
-    if (surah >= 0) {
-        pending.set(chatId, { surah, at: Date.now() });
-        await sock.sendMessage(chatId, { text: reciterList(surah) });
+    const saved = pending.get(chatId);
+    const request = saved && Date.now() - saved.at < CHOICE_TTL ? saved : null;
+    const plain = normalize(text);
+    const say = (message) => sock.sendMessage(chatId, { text: message });
+
+    let reciter = request?.reciter;
+    let surah = reciter === undefined ? findSurah(text) : surahName(text);
+
+    if (request && /^\d{1,3}$/.test(plain) && RECITERS[plain - 1]) {
+        reciter = plain - 1;
+        surah = request.surah ?? -1;
+    } else if (surah < 0) {
+        if (!MENU.test(plain)) return false;
+        pending.set(chatId, { at: Date.now() });
+        await say(reciterList());
         return true;
     }
 
-    const request = pending.get(chatId);
-    const number = normalize(text);
-    if (!request || Date.now() - request.at > CHOICE_TTL || !/^\d{1,2}$/.test(number) || !RECITERS[number - 1]) {
-        return false;
+    if (reciter === undefined) {
+        pending.set(chatId, { surah, at: Date.now() });
+        await say(reciterList());
+    } else if (surah < 0) {
+        pending.set(chatId, { reciter, at: Date.now() });
+        await say(`اخترتي: ${RECITERS[reciter].name}\n\n${ASK_SURAH}`);
+    } else if (!RECITERS[reciter].surahs.includes(surah + 1)) {
+        pending.set(chatId, { surah, at: Date.now() });
+        await say(`سمحيلي، سورة ${SUWAR[surah]} ماكانش عند هذا القارئ. اختاري رقم قارئ آخر 🤍`);
+    } else {
+        pending.delete(chatId);
+        sendSurah(sock, chatId, surah, reciter); // بدون انتظار حتى لا تتوقف بقية الردود
     }
-    pending.delete(chatId);
-    sendSurah(sock, chatId, request.surah, number - 1); // بدون انتظار حتى لا تتوقف بقية الردود
     return true;
 }
 
-module.exports = { handleQuran, findSurah, RECITERS, BASE };
+module.exports = { handleQuran, findSurah, RECITERS };
