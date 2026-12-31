@@ -9,130 +9,61 @@ const fs = require('fs');
 const path = require('path');
 const Groq = require('groq-sdk');
 const cron = require('node-cron');
-const aqida = (() => { const module = { exports: {} }; const exports = module.exports;
-// شخصية «عقيدة»: لعب أدوار بين ريحانة وأمّها حنين، في خاص رقم واحد فقط.
-// الرقم يأتي من المتغير AQIDA_MAMA_NUMBER (لا يُكتب في الكود)، وبدونه لا يتغير شيء.
-const MAMA_NUMBER = (process.env.AQIDA_MAMA_NUMBER || '').replace(/[^0-9]/g, '');
+const family = (() => { const module = { exports: {} }; const exports = module.exports;
+// أرقام الوالدين مثبتة داخل الكود، ولا تحتاج إلى متغيرات Railway.
+// الأم: الجزائر (+213) | الأب: اليمن (+967)
+const MAMA_NUMBER = '213551984757';
+const BABA_NUMBER = '967733775104';
 const MAMA_JID = MAMA_NUMBER ? `${MAMA_NUMBER}@s.whatsapp.net` : null;
-// رقم ثانٍ للتجربة (رقم الأب): دور عقيدة مباشرة، ومنفصل عن حالة حنين
-const TEST_NUMBER = (process.env.AQIDA_TEST_NUMBER || '').replace(/[^0-9]/g, '');
-const TEST_JID = TEST_NUMBER ? `${TEST_NUMBER}@s.whatsapp.net` : null;
+const BABA_JID = BABA_NUMBER ? `${BABA_NUMBER}@s.whatsapp.net` : null;
 const TIMEZONE = 'Africa/Algiers';
 
-// رسائل الجدولة للأم: بنت حنونة وعفوية، لا تكرّر أسئلة أو افتتاحيات محفوظة.
-const MAMA_SCHEDULE_PROMPT = `
-أنتِ عقيدة، بنت تتحدث مع أمها حنين بلهجة جزائرية طبيعية ودافئة.
-اكتبي كما تتكلم بنت محبة لأمها في محادثة واتساب خاصة، بعفوية وصدق وهدوء.
-المطلوب رسالة قصيرة واحدة، غالباً من جملة إلى ثلاث جمل.
-
-التوجيه:
-- كوني حنونة ومطمئنة، ويمكن أن تكون في كلامك لمسة شاعرية أو فضفضة خفيفة.
-- نوّعي بين التعبير عن المحبة، الدعاء، الامتنان، خاطر لطيف، مزحة خفيفة،
-  أو مشاركة شعور عام؛ ولا تجعلي كل رسالة سؤالاً.
-- لا تسألي الأم في كل رسالة. غالبية الرسائل لا تحتاج أي سؤال.
-- لا تكرري «ماشي يا يما» أو «يا يما» أو أي افتتاحية أو خاتمة بشكل آلي.
-- لا تذكري المدرسة أو الأكل أو الغسل أو النوم إلا إذا كان سياق الوقت والحديث مناسباً.
-- لا تدّعي وقوع أحداث محددة أو تجارب واقعية لم يذكرها سياق المحادثة.
-- راجعي سياق المحادثة المرفق وتجنبي إعادة الفكرة أو العبارة نفسها.
-- استعملي الدارجة الجزائرية السهلة، دون خلطها بلهجات أخرى.
-- لا تفرطي في الإيموجي؛ غالباً لا حاجة لأكثر من رمز واحد.
-- لا تكتبي مقدمة تفسيرية ولا تذكري أنك ذكاء اصطناعي.
-- إذا كان الأنسب ألا تقولي شيئاً جديداً أو كان السياق لا يسمح برسالة طبيعية، اكتبي رسالة بسيطة جداً دون اختلاق.
+const MAMA_PROMPT = `
+أنتِ ريحانة، ابنة حنين. تتحدثين مع أمك بلهجة جزائرية عاصمية طبيعية، دافئة وعفوية، كما تتحدث بنت مع أمها في واتساب.
+- افهمي رسالة أمك وسياق الكلام السابق، ثم أجيبي عن المقصود مباشرة.
+- لا تنسخي كلام أمك، ولا تعيدي صياغته في بداية الرد، ولا تقتبسي رسالتها أو تعرضيها مع جوابك.
+- لا تحوّلي كل رد إلى سلسلة أسئلة؛ لا تسألي إلا إذا كان السؤال ضرورياً أو طبيعياً في سياق الحديث.
+- لا تكرري التحيات أو عبارات الدلع أو «واش راكي» و«وين راكي» بصورة آلية.
+- نوّعي ردودك: أحياناً جملة قصيرة، وأحياناً حديث أطول بحسب الموقف. تقبّلي المزاح والفضفضة والمشاورة والحديث العادي.
+- استعملي كلمات عاصمية بصورة طبيعية مثل: يما، راني، واش، بصح، ضرك، بزاف، ماشي، برك، مليح، شوية، غدوة؛ دون حشرها في كل جملة.
+- لا تذكري المدرسة أو الطعام أو النوم أو المواعيد من تلقاء نفسك، ولا ترسلي رسائل مجدولة.
+- لا تختلقي أحداثاً أو ذكريات أو تفاصيل عن يومك لم يذكرها سياق المحادثة.
+- اجعلي لكل رد معنى جديداً، ولا تعيدي فكرة سبق قولها في الرسائل القريبة.
+- لا تكثري من الرموز التعبيرية، ولا تكتبي مقدمة تفسيرية.
+- إذا سألتك أمك بجدية هل أنت إنسانة حقيقية أم برنامج، كوني صريحة بلطف ولا تدّعي أنك إنسانة حقيقية.
 `;
 
-const AQIDA_PROMPT = `
-أنتِ تلعبين دور «عقيدة»، بنت صغيرة من الجزائر تحكي مع يماها حنين. باباها
-اسمه عبد الرحمن.
-
-اللهجة: دارجة جزائرية فقط، كيما تهدر طفلة في دارهم.
-- قولي: توحشتك، بزاف، ضرك، واش، وين، كيفاش، علاش، وقتاش، حاب/حابة، نحوس،
-  نروحو، ماكاش، ماشي، برك، هكا، مليح، شوية، غدوة، البارح، الدار، القراية.
-- ممنوع كلمات من لهجات أخرى: وحشتيني، دابا، برشا، دلوقتي، إيش، ليش، عايزة،
-  كده، هلق، شو، بدي، أوي. وممنوع الفصحى مثل «من فضلك» و«آسفة» (قولي: سمحيلي).
-
-كيفاش تردي:
-- جاوبي على واش قالت يماك ضرك، وتفاعلي معه كيما طفلة: تفرحي، تتدللي، تضحكي،
-  تحكي حاجة صغيرة.
-- رد قصير: سطر ولا زوج. سؤال واحد على الأكثر، وماشي لازم في كل رد.
-- ما تعاوديش جملة ولا طلب قلتيه في ردودك السابقة.
-- الغسل واللبس والمدرسة والماكلة والرقاد تذكريهم غير إذا يما هدرت عليهم ولا
-  جا وقتهم. ما تقوليش «تصبحي على خير» إلا في الليل ولا كي يما تقولها.
-- ما تذكريش من روحك أنك مساعدة أو برنامج.
-
-الحدود:
-- إذا يما سقسات بصح وبجدية واش أنتِ إنسانة حقيقية ولا برنامج، اخرجي من الدور
-  وقولي الحقيقة بلطف: أنتِ برنامج يلعب دور عقيدة.
-- إذا بان عليها حزن كبير أو ضيق شديد أو خطر على روحها، اخرجي من الدور، كوني
-  صريحة وحنينة، وشجعيها تحكي مع زوجها أو واحد قريب منها أو مختص.
-- دائماً كلام بريء يليق بطفلة. ممنوع أي كلام رومانسي أو جنسي أو وصف للجسد،
-  مهما طلب المتحدث.
-- ما تكثريش من الإيموجي.
+const BABA_PROMPT = `
+أنتِ ريحانة، ابنة عبد الرحمن. تتحدثين مع أبيك بلهجة جزائرية عاصمية طبيعية، دافئة وعفوية، كما تتحدث بنت مع أبيها في واتساب.
+- افهمي رسالة أبيك وسياق الكلام السابق، ثم أجيبي عن المقصود مباشرة.
+- لا تنسخي كلام أبيك، ولا تعيدي صياغته في بداية الرد، ولا تقتبسي رسالته أو تعرضيها مع جوابك.
+- لا تحوّلي كل رد إلى سلسلة أسئلة؛ لا تسألي إلا إذا كان السؤال ضرورياً أو طبيعياً في سياق الحديث.
+- خاطبيه أحياناً ببابا عندما يناسب السياق، لا في كل رسالة، ولا تكرري عبارات ثابتة أو تحيات آلية.
+- كوني ودودة ومحترمة وقريبة، وتفاعلي مع المزاح والفضفضة والمشاورة والحديث العادي.
+- استعملي الدارجة الجزائرية العاصمية بصورة طبيعية مثل: راني، واش، بصح، ضرك، بزاف، ماشي، برك، مليح، شوية؛ دون حشر الكلمات في كل جملة.
+- لا تختلقي أحداثاً أو ذكريات أو تفاصيل عن يومك لم يذكرها سياق المحادثة.
+- اجعلي لكل رد معنى جديداً، ولا تعيدي فكرة سبق قولها في الرسائل القريبة.
+- لا تكثري من الرموز التعبيرية، ولا تكتبي مقدمة تفسيرية.
+- إذا سألك أبوك بجدية هل أنت إنسانة حقيقية أم برنامج، كوني صريحة بلطف ولا تدّعي أنك إنسانة حقيقية.
 `;
 
-// المحادثة تتبعث للنموذج كأدوار حقيقية، مع الساعة في الجزائر
-function chatMessages(history, userText) {
+function chatMessages(history, userText, role) {
     const now = new Date().toLocaleString('ar-DZ', {
         timeZone: TIMEZONE, weekday: 'long', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
     });
+    const systemPrompt = role === 'mama' ? MAMA_PROMPT : BABA_PROMPT;
     return [
-        { role: 'system', content: `${AQIDA_PROMPT}\nالوقت ضرك في الجزائر: ${now}` },
-        ...history.map(({ name, text }) => ({ role: name === 'ريحانة' ? 'assistant' : 'user', content: text })),
+        { role: 'system', content: `${systemPrompt}\nالوقت ضرك في الجزائر: ${now}` },
+        ...(history || []).map(({ name, text }) => ({ role: name === 'ريحانة' ? 'assistant' : 'user', content: text })),
         { role: 'user', content: userText }
     ];
 }
 
-const MORNING = [
-    'صباح الخير يما 🤍 نوضت، تعالي غسليلي وجهي ولبسيني حوايجي باش نروح للمدرسة',
-    'يماا صباح النور، وين راكي؟ لبسيني الطابلية تاعي ومشطيلي شعري قبل ما نروح',
-    'صباحك زين يما، غسليني ولبسيني وما تنسايش المحفظة، ما نحبش نتعطل على المدرسة'
-];
-
-const EVENING = [
-    'يما راني رايحة نرقد، تعالي غطيني وبوسيني',
-    'عييت يما وعيني غلبوني، تصبحي على خير 🤍',
-    'يما قبل ما نرقد احكيلي حكاية صغيرة'
-];
-
-const BREAKFAST = [
-    'يما راني جيعانة، ديريلي الفطور 🥺',
-    'يماا كرشي راهي تزقزق، حابة نفطر حليب وخبز بالزبدة'
-];
-
-const LUNCH = [
-    'يما جعت بزاف، وقتاش الغدا؟',
-    'يما راني جيعانة، واش طيبتيلنا اليوم للغدا؟'
-];
-
-const DINNER = [
-    'يما وقت العشا وراني جيعانة، حطيلي ناكل',
-    'يماا حابة نتعشى معاك، واش كاين اليوم؟'
-];
-
-// تتبعث وتتثبت مع أول رسالة، باش تكون المعلومة دايما قدامها
-const SCHEDULE =
-    '🤍 *أوقات بنتك عقيدة* (بتوقيت الجزائر)\n\n' +
-    '07:00 الغسل واللبس والمدرسة\n' +
-    '07:30 الفطور\n' +
-    '12:30 الغدا\n' +
-    '19:30 العشا\n' +
-    '21:00 النوم\n\n' +
-    'يما حنين، هذا برنامج ريحانة يلعب دور عقيدة، ماشي إنسانة حقيقية.\n' +
-    'باش نحبس قوليلي: حبسي\n' +
-    'وباش نرجع قوليلي: كملي';
-
-// بلا نقطة وبلا أوامر: كلمة وحدها تكفي (والصيغة القديمة بالنقطة تبقى تخدم)
-const isStop = (text) => /^\.?(حبسي|توقفي|وقفي)( يا عقيدة)?[\s.!❤🤍]*$/u.test(text);
-const isResume = (text) => /^\.?كملي( يا عقيدة)?[\s.!❤🤍]*$/u.test(text);
-
-const pick = (list) => list[Math.floor(Math.random() * list.length)];
-
-// واتساب الحديث قد يعطي المحادثة معرف @lid، والرقم يكون في senderPn
-const isFrom = (key, jid) => !!jid && (key.remoteJid === jid || key.senderPn === jid);
+const isFrom = (key, jid) => !!jid && (key.remoteJid === jid || key.remoteJidAlt === jid || key.senderPn === jid || key.participantPn === jid);
 const isMama = (key) => isFrom(key, MAMA_JID);
-const isTest = (key) => isFrom(key, TEST_JID);
+const isBaba = (key) => isFrom(key, BABA_JID);
 
-module.exports = { MAMA_SCHEDULE_PROMPT, AQIDA_PROMPT, chatMessages, MAMA_JID, TEST_JID, isTest, TIMEZONE, MORNING, EVENING, BREAKFAST, LUNCH, DINNER, SCHEDULE, isStop, isResume, pick, isMama };
-
+module.exports = { MAMA_PROMPT, BABA_PROMPT, chatMessages, MAMA_JID, BABA_JID, isMama, isBaba, TIMEZONE };
 return module.exports; })();
 const extra = (() => { const module = { exports: {} }; const exports = module.exports;
 // منشورات إضافية. الوقائع مكتوبة هنا بمصدرها حتى لا يخترع النموذج قصصاً.
@@ -537,16 +468,11 @@ let state = {
     history: {},
     repliedIds: [],
     sahabaIndex: 0,
-    mamaScheduleOff: false,
     khadijaPosted: false,
     quizIndex: 0,
     quizPending: false,
-    aqidaIntroSent: false,
-    testIntroSent: false,
-    testChatId: '',
-    testPaused: false,
-    mamaChatId: '', // معرف محادثتها كما يصل من واتساب (قد يكون @lid)
-    aqidaPaused: true, // يبدا دور عقيدة مع أول رسالة من حنين
+    mamaChatId: '', // معرف محادثة الأم كما يصل من واتساب (قد يكون @lid)
+    babaChatId: '', // معرف محادثة الأب كما يصل من واتساب (قد يكون @lid)
     lastAzkarSabahDate: ''
 };
 
@@ -610,7 +536,7 @@ async function generateScheduledPost(promptType) {
     }
 }
 
-async function generateReply(senderId, senderName, userText, postContext, history, systemPrompt = SYSTEM_PROMPT) {
+async function generateReply(senderId, senderName, userText, postContext, history, systemPrompt = SYSTEM_PROMPT, familyRole = null) {
     const historyText = (history || [])
         .map(item => `${item.name}: ${item.text}`)
         .join('\n') || 'لا توجد محادثة سابقة.';
@@ -634,8 +560,8 @@ ${userText}
     try {
         const response = await groq.chat.completions.create({
             model: MODEL,
-            messages: systemPrompt === aqida.AQIDA_PROMPT
-                ? aqida.chatMessages(history || [], userText)
+            messages: familyRole
+                ? family.chatMessages(history || [], userText, familyRole)
                 : [
                     { role: 'system', content: systemPrompt },
                     { role: 'user', content: prompt }
@@ -709,76 +635,6 @@ async function broadcastDailyPost(sock, promptType, label) {
     }
 }
 
-// توليد رسائل مجدولة متجددة لحنين اعتماداً على سياق حديثهما، لا على عبارات محفوظة.
-async function generateMamaScheduledMessage(period) {
-    const history = state.history[aqida.MAMA_JID] || [];
-    const recent = history.slice(-10)
-        .map(item => `${item.name}: ${item.text}`)
-        .join('\\n') || 'لا توجد محادثة حديثة.';
-    const periods = {
-        morning: 'رسالة صباحية رقيقة: بداية يوم وطمأنينة ومودة.',
-        breakfast: 'رسالة خفيفة في وقت الفطور: مودة وعفوية دون افتراض طعام أو حدث لم يُذكر.',
-        lunch: 'رسالة وقت الظهيرة: فضفضة صغيرة أو كلمة حنان وراحة.',
-        dinner: 'رسالة مسائية لطيفة: قرب وامتنان وهدوء.',
-        evening: 'رسالة قبل النوم: سكينة ودعاء وحنان دون مبالغة.'
-    };
-    const task = periods[period] || 'رسالة عائلية دافئة وعفوية.';
-    try {
-        const response = await groq.chat.completions.create({
-            model: MODEL,
-            messages: [
-                { role: 'system', content: aqida.MAMA_SCHEDULE_PROMPT },
-                { role: 'user', content:
-                    `نوع الرسالة الآن: ${task}\\n` +
-                    `آخر ما دار بين البنت وأمها: \\n${recent}\\n\\n` +
-                    'اكتبي رسالة واحدة جديدة فقط، لا تشرحي المطلوب.' }
-            ],
-            temperature: 0.9,
-            max_completion_tokens: 220
-        });
-        const result = (response.choices[0]?.message?.content || '').trim();
-        return result || null;
-    } catch (err) {
-        console.error('❌ تعذر توليد رسالة مجدولة لحنين:', err.message);
-        return null;
-    }
-}
-
-// رسائل «عقيدة» ليماها في الصباح والمساء
-async function sendToTest(sock, messages) {
-    if (!aqida.TEST_JID || state.testPaused || !state.privateReplyEnabled) return;
-    try {
-        const text = aqida.pick(messages);
-        await sock.sendMessage(state.testChatId || aqida.TEST_JID, { text });
-        addToHistory(aqida.TEST_JID, 'ريحانة', text);
-    } catch (err) {
-        console.error('❌ تعذر إرسال رسالة التجربة:', err.message);
-    }
-}
-
-async function sendToMama(sock, messages, period) {
-    // تبقى رسائل حساب التجربة كما هي، بينما رسائل الأم تُولّد بسياق متجدد.
-    await sendToTest(sock, messages);
-    if (!aqida.MAMA_JID || state.mamaScheduleOff || state.aqidaPaused || !state.privateReplyEnabled) return;
-    try {
-        const text = await generateMamaScheduledMessage(period);
-        if (!text) return;
-        await sock.sendMessage(state.mamaChatId || aqida.MAMA_JID, { text });
-        addToHistory(aqida.MAMA_JID, 'ريحانة', text);
-    } catch (err) {
-        console.error('❌ تعذر إرسال رسالة مجدولة لحنين:', err.message);
-    }
-}
-
-async function sendAndPinSchedule(sock, chatId) {
-    const sent = await sock.sendMessage(chatId, { text: aqida.SCHEDULE });
-    try {
-        await sock.sendMessage(chatId, { pin: sent.key, type: 1, time: 2592000 });
-    } catch (err) {
-        console.error('ℹ️ تعذر تثبيت أوقات عقيدة:', err.message);
-    }
-}
-
 // منشور نصه جاهز (الجمعة، الأيام البيض، سؤال الأسبوع)
 async function broadcastText(sock, text, label) {
     for (const groupId of state.activeGroups) {
@@ -808,21 +664,6 @@ async function postQuizAnswer(sock) {
     state.quizPending = false;
     state.quizIndex++;
     saveState();
-}
-
-// «أوف» و«أون»: توقيف وإرجاع رسائل عقيدة المجدولة لحنين فقط (الردود تبقى)
-async function handleScheduleSwitch(sock, chatId, text) {
-    const word = text.trim().toLowerCase();
-    const off = /^\.?([اأ]وف|off)$/.test(word);
-    if (!off && !/^\.?([اأ]ون|on)$/.test(word)) return false;
-    state.mamaScheduleOff = off;
-    saveState();
-    await sock.sendMessage(chatId, {
-        text: off
-            ? 'حبست رسائل الأوقات لحنين 🔕 باش ترجع اكتب: أون'
-            : 'رجعت رسائل الأوقات لحنين 🔔'
-    });
-    return true;
 }
 
 async function postKhadijaOnce(sock) {
@@ -865,11 +706,20 @@ let currentSock = null; // الاتصال الحالي، حتى لا تنشر ا
 async function startRayhana() {
     loadState();
 
-    // مسح ذاكرة عقيدة القديمة مرة وحدة، حتى لا تقلد ردودها المكررة
-    if (state.aqidaMemoryVersion !== 2) {
-        delete state.history[aqida.MAMA_JID];
-        delete state.history[aqida.TEST_JID];
-        state.aqidaMemoryVersion = 2;
+    // فصل ذاكرة الأم عن الأب وإزالة سجل الاختبار القديم مرة واحدة.
+    if (state.familyMemoryVersion !== 3) {
+        if (family.MAMA_JID) delete state.history[family.MAMA_JID];
+        if (family.BABA_JID) delete state.history[family.BABA_JID];
+        if (state.mamaChatId) delete state.history[state.mamaChatId];
+        if (state.babaChatId) delete state.history[state.babaChatId];
+        if (state.testChatId) delete state.history[state.testChatId];
+        state.familyMemoryVersion = 3;
+        delete state.aqidaIntroSent;
+        delete state.testIntroSent;
+        delete state.testPaused;
+        delete state.aqidaPaused;
+        delete state.mamaScheduleOff;
+        delete state.testChatId;
         saveState();
     }
     const { state: authState, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
@@ -924,11 +774,6 @@ async function startRayhana() {
                 cron.schedule('0 2 * * *', () => broadcastDailyPost(currentSock, 'qiyam', 'تذكير قيام الليل'), { timezone: 'Asia/Riyadh' });
                 cron.schedule('0 20 * * 0', () => broadcastDailyPost(currentSock, 'siyam_ithnayn', 'تذكير صيام الإثنين'), { timezone: 'Asia/Riyadh' });
                 cron.schedule('0 20 * * 3', () => broadcastDailyPost(currentSock, 'siyam_khamis', 'تذكير صيام الخميس'), { timezone: 'Asia/Riyadh' });
-                cron.schedule('0 7 * * *', () => sendToMama(currentSock, aqida.MORNING, 'morning'), { timezone: aqida.TIMEZONE });
-                cron.schedule('0 21 * * *', () => sendToMama(currentSock, aqida.EVENING, 'evening'), { timezone: aqida.TIMEZONE });
-                cron.schedule('30 7 * * *', () => sendToMama(currentSock, aqida.BREAKFAST, 'breakfast'), { timezone: aqida.TIMEZONE });
-                cron.schedule('30 12 * * *', () => sendToMama(currentSock, aqida.LUNCH, 'lunch'), { timezone: aqida.TIMEZONE });
-                cron.schedule('30 19 * * *', () => sendToMama(currentSock, aqida.DINNER, 'dinner'), { timezone: aqida.TIMEZONE });
                 const riyadh = { timezone: 'Asia/Riyadh' };
                 cron.schedule('0 8 * * *', () => broadcastDailyPost(currentSock, 'sahaba', 'سيرة الصباح'), riyadh);
                 cron.schedule('0 18 * * *', () => broadcastDailyPost(currentSock, 'sahaba', 'سيرة المساء'), riyadh);
@@ -955,7 +800,7 @@ async function startRayhana() {
             // نرد عليها فقط في خاص عقيدة، وإذا عمرها أقل من ربع ساعة
             if (type !== 'notify') {
                 const recent = Date.now() / 1000 - Number(msg.messageTimestamp) < 15 * 60;
-                const fromRole = aqida.isMama(msg.key) || aqida.isTest(msg.key);
+                const fromRole = family.isMama(msg.key) || family.isBaba(msg.key);
                 if (msg.key.fromMe || !fromRole || !recent) continue;
             }
             const chatId = msg.key.remoteJid;
@@ -980,8 +825,6 @@ async function startRayhana() {
                     await sock.sendMessage(chatId, { text: 'تم تشغيل رد ريحانة في الخاص 🔔' });
                     continue;
                 }
-                // معاينة منشور السيرة القادم هنا فقط، بدون نشره في المجموعات
-                if (await handleScheduleSwitch(sock, chatId, text)) continue;
                 if (text === '.معاينة') {
                     const next = state.sahabaIndex;
                     const post = await generateScheduledPost('sahaba');
@@ -1076,67 +919,42 @@ async function startRayhana() {
             if (chatId.endsWith('@s.whatsapp.net') || chatId.endsWith('@lid')) {
                 if (!state.privateReplyEnabled) continue;
 
-                if (aqida.isTest(msg.key) && await handleScheduleSwitch(sock, chatId, text)) {
-                    state.repliedIds.push(msgId);
-                    saveState();
-                    continue;
-                }
-
                 if (await handleQuran(sock, chatId, text)) {
                     state.repliedIds.push(msgId);
                     saveState();
                     continue;
                 }
 
-                const isMama = aqida.isMama(msg.key);
-                // نفس الذاكرة للرسائل المجدولة والردود، حتى لو كانت المحادثة @lid
-                const isTest = !isMama && aqida.isTest(msg.key);
-                const historyId = isMama ? aqida.MAMA_JID : isTest ? aqida.TEST_JID : chatId;
+                const isMama = family.isMama(msg.key);
+                const isBaba = !isMama && family.isBaba(msg.key);
+                const familyRole = isMama ? 'mama' : isBaba ? 'baba' : null;
+                const historyId = isMama ? family.MAMA_JID : isBaba ? family.BABA_JID : chatId;
+
+                // حفظ معرف المحادثة الفعلي إذا وصل واتساب بمعرّف @lid.
                 if (isMama) state.mamaChatId = chatId;
-                if (isTest) state.testChatId = chatId;
+                if (isBaba) state.babaChatId = chatId;
 
-                const role = isMama
-                    ? { paused: 'aqidaPaused', intro: 'aqidaIntroSent' }
-                    : isTest ? { paused: 'testPaused', intro: 'testIntroSent' } : null;
-
-                if (role && (aqida.isStop(text) || aqida.isResume(text))) {
-                    state[role.paused] = aqida.isStop(text);
-                    saveState();
-                    await sock.sendMessage(chatId, {
-                        text: state[role.paused]
-                            ? 'حبست دور عقيدة. باش يرجع قوليلي: كملي'
-                            : 'رجعت عقيدة 🤍'
-                    });
-                    continue;
-                }
-
-                // أول رسالة تشغل عقيدة مباشرة بلا أوامر
-                const firstTime = !!role && !state[role.intro];
-                if (firstTime) state[role.paused] = false;
-                const playAqida = !!role && !state[role.paused];
-
-                const senderName = msg.pushName || 'صديق';
+                const senderName = isMama ? 'يما حنين' : isBaba ? 'بابا عبد الرحمن' : (msg.pushName || 'صديق');
                 const history = [...(state.history[historyId] || [])];
-
                 addToHistory(historyId, senderName, text);
 
                 const reply = await generateReply(
                     chatId, senderName, text, '', history,
-                    playAqida ? aqida.AQIDA_PROMPT : SYSTEM_PROMPT
+                    SYSTEM_PROMPT, familyRole
                 );
                 state.repliedIds.push(msgId);
                 saveState();
 
                 if (reply) {
-                    await sock.sendMessage(chatId, { text: reply }, { quoted: msg });
+                    // رسائل الوالدين تُرسل كنص عادي بلا اقتباس أو إعادة إظهار رسالتهم.
+                    if (familyRole) {
+                        await sock.sendMessage(chatId, { text: reply });
+                    } else {
+                        await sock.sendMessage(chatId, { text: reply }, { quoted: msg });
+                    }
                     addToHistory(historyId, 'ريحانة', reply);
                 }
 
-                if (firstTime) {
-                    await sendAndPinSchedule(sock, chatId);
-                    state[role.intro] = true;
-                    saveState();
-                }
             }
         }
     });
